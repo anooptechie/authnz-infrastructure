@@ -1,0 +1,7 @@
+---
+- name: Provision Auth Service Server
+  hosts: auth_servers
+  become: true
+
+  roles:
+    - server

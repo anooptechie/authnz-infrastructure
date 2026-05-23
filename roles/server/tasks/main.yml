@@ -1,0 +1,114 @@
+---
+- name: Update apt cache
+  apt:
+    update_cache: yes
+    cache_valid_time: 3600
+
+- name: Install system dependencies
+  apt:
+    name:
+      - git
+      - curl
+      - nginx
+      - postgresql
+      - postgresql-contrib
+      - redis-server
+      - certbot
+      - python3-certbot-nginx
+    state: present
+
+- name: Add NodeSource repo
+  shell: curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+  args:
+    creates: /etc/apt/sources.list.d/nodesource.list
+
+- name: Install Node.js
+  apt:
+    name: nodejs
+    state: present
+
+- name: Install PM2 globally
+  npm:
+    name: pm2
+    global: yes
+    state: present
+
+- name: Ensure Postgres is started and enabled
+  service:
+    name: postgresql
+    state: started
+    enabled: yes
+
+- name: Ensure Redis is started and enabled
+  service:
+    name: redis-server
+    state: started
+    enabled: yes
+
+- name: Ensure Nginx is started and enabled
+  service:
+    name: nginx
+    state: started
+    enabled: yes
+
+- name: Create deploy user
+  user:
+    name: deploy
+    groups: sudo
+    shell: /bin/bash
+    create_home: yes
+    state: present
+
+- name: Clone auth service repo
+  git:
+    repo: https://github.com/anooptechie/authnz.git
+    dest: /home/deploy/authnz
+    version: main
+    force: yes
+  become_user: deploy
+
+- name: Install app dependencies
+  npm:
+    path: /home/deploy/authnz
+    ci: true
+    production: yes
+  become_user: deploy
+
+- name: Configure Nginx reverse proxy
+  copy:
+    dest: /etc/nginx/sites-available/auth-service
+    content: |
+      server {
+          listen 80;
+          server_name _;
+
+          location / {
+              proxy_pass http://localhost:4000;
+              proxy_http_version 1.1;
+              proxy_set_header Host $host;
+              proxy_set_header X-Real-IP $remote_addr;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_set_header X-Forwarded-Proto $scheme;
+          }
+      }
+
+- name: Enable Nginx site
+  file:
+    src: /etc/nginx/sites-available/auth-service
+    dest: /etc/nginx/sites-enabled/auth-service
+    state: link
+
+- name: Remove default Nginx site
+  file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+
+- name: Reload Nginx
+  service:
+    name: nginx
+    state: reloaded
+
+- name: Setup PM2 startup
+  shell: pm2 startup systemd -u deploy --hp /home/deploy
+  args:
+    creates: /etc/systemd/system/pm2-deploy.service
